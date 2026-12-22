@@ -5,7 +5,7 @@ import { getLiveCredentials } from '@/lib/credentials'
 
 const base = 'https://api-m.paypal.com'
 const marker = 'live-acdc-3ds-test'
-const amount = { currency_code: 'USD', value: '0.01' }
+const amount = { currency_code: 'HKD', value: '0.01' }
 const testPage = 'https://ppgms-test.github.io/__1__-jsv5-test/ACDC/ACDC-3ds-live.html'
 
 interface LiveAcdcRequest {
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
     }
     const { action, orderId } = input
     if (action === 'config') {
-      return corsJson({ clientId })
+      return corsJson({ clientId, amount })
     }
     if (action !== 'create' && (action !== 'capture' || typeof orderId !== 'string' || !/^[A-Z0-9]{17}$/.test(orderId))) {
       return corsJson({ error: 'Invalid action or order ID' }, 400)

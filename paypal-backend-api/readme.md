@@ -19,6 +19,6 @@ Live Client Token 和 Live ACDC 3DS 测试共用同一个 Cloudflare Pages 后�
 前端从 ACDC Basic → ACDC-3ds-live 进入，输入测试口令后加载 PayPal CardFields。
 `POST /api/checkout/live-acdc` 提供 `config`、`create`、`capture` 三种操作，均需要测试口令。
 测试口令仅用于限制真实交易测试接口的访问，与 PayPal Client Secret 独立。
-后端只创建固定金额 USD 0.01 的订单，并设置 `SCA_ALWAYS`，使用 Live PayPal REST API 处理授权和捕获。
+后端只创建固定金额 HKD 0.01 的订单，并设置 `SCA_ALWAYS`，使用 Live PayPal REST API 处理授权和捕获。
 浏览器仅接收公开的 Client ID、订单编号和支付结果。Client Secret 和 REST Access Token 保留在后端。
 Live 测试会产生真实扣款。3DS 认证是否显示交互式挑战取决于发卡行和地区支持情况。
