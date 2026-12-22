@@ -11,7 +11,7 @@ export function OPTIONS() {
 export async function POST(req: Request) {
   try {
     const paypalRequestId = req.headers.get('paypal-request-id') ?? undefined
-    const orderRequestBody: OrderRequest = await req.json()
+    const orderRequestBody = await req.json() as OrderRequest
     const { jsonResponse, httpStatusCode } = await createOrder({ orderRequestBody, paypalRequestId })
     return corsJson(jsonResponse, httpStatusCode)
   } catch {

@@ -9,7 +9,7 @@ export function OPTIONS() {
 
 export async function POST(req: Request) {
   try {
-    const { returnUrl, cancelUrl } = await req.json()
+    const { returnUrl, cancelUrl } = await req.json() as { returnUrl?: string; cancelUrl?: string }
     if (!returnUrl || !cancelUrl) {
       return corsJson({ error: 'returnUrl and cancelUrl are required' }, 400)
     }

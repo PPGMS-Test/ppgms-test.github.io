@@ -11,7 +11,7 @@ export function OPTIONS() {
 
 export async function POST(req: Request) {
   try {
-    const body: Omit<ApplePayOrderParams, 'controller'> = await req.json()
+    const body = await req.json() as Omit<ApplePayOrderParams, 'controller'>
     const { scenario, amount, currencyCode, vaultId } = body
 
     if (!scenario || !amount) {

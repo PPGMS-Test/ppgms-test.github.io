@@ -9,7 +9,7 @@ export function OPTIONS() {
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json().catch(() => ({}))
+    const body = await req.json().catch(() => ({})) as { returnUrl?: string }
     const returnUrl: string | undefined = body?.returnUrl
     const { jsonResponse, httpStatusCode } = await createOrderBCDCInline(returnUrl)
     return corsJson(jsonResponse, httpStatusCode)
