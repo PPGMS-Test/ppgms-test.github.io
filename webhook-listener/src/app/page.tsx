@@ -9,8 +9,7 @@ import {
   Trash2,
   LogOut,
   Settings,
-  Wifi,
-  WifiOff,
+  RefreshCw,
   Filter,
   Clock,
   Layers,
@@ -37,6 +36,14 @@ export default function DashboardPage() {
   const [endpoints, setEndpoints] = useState<Endpoint[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [pollError, setPollError] = useState(false)
+  // Polling is off by default to save requests (free Cloudflare tier).
+  // Click to run a timed burst; re-click resets the countdown.
+  const [polling, setPolling] = useState(false)
+  const [durationMin, setDurationMin] = useState(1) // 1 | 3 | 5
+  const [remaining, setRemaining] = useState(0) // seconds left in current burst
+  // Pagination for viewing older events on demand
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
   const [tab, setTab] = useState('body')
   const [verifiedOnly, setVerifiedOnly] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
@@ -46,8 +53,56 @@ export default function DashboardPage() {
   const [selectedEndpointId, setSelectedEndpointId] = useState<number | null>(null)
 
   const maxIdRef = useRef(0)
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const minIdRef = useRef(0) // smallest event id currently loaded (0 = none yet)
+  const pollEndRef = useRef(0) // timestamp (ms) when the current burst stops
   const hiddenRef = useRef(false)
+
+  // Resizable sidebar (event list). Width persisted across reloads; clamped so
+  // it can grow wide enough to show full event types but never swallow the pane.
+  const SIDEBAR_MIN = 240
+  const SIDEBAR_MAX = 640
+  const SIDEBAR_DEFAULT = 320
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT)
+  const paneRef = useRef<HTMLDivElement>(null)
+  const resizingRef = useRef(false)
+
+  useEffect(() => {
+    const saved = parseInt(localStorage.getItem('wl-sidebar-width') || '', 10)
+    if (!Number.isNaN(saved)) {
+      setSidebarWidth(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, saved)))
+    }
+  }, [])
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!resizingRef.current) return
+      const left = paneRef.current?.getBoundingClientRect().left ?? 0
+      setSidebarWidth(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, e.clientX - left)))
+    }
+    const onUp = () => {
+      if (!resizingRef.current) return
+      resizingRef.current = false
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [])
+
+  useEffect(() => {
+    localStorage.setItem('wl-sidebar-width', String(sidebarWidth))
+  }, [sidebarWidth])
+
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault()
+    resizingRef.current = true
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'col-resize'
+  }
 
   // Load user
   useEffect(() => {
@@ -84,6 +139,7 @@ export default function DashboardPage() {
   // Polling
   const fetchEvents = useCallback(async () => {
     try {
+      const isInitial = maxIdRef.current === 0
       let url = `/api/events?after=${maxIdRef.current}&limit=50`
       if (viewMode === 'by-endpoint' && selectedEndpointId !== null) {
         url += `&endpoint_id=${selectedEndpointId}`
@@ -100,31 +156,78 @@ export default function DashboardPage() {
         setEvents((prev) => {
           const existingIds = new Set(prev.map((e) => e.id))
           const newEvents = data.events.filter((e: WebhookEventType) => !existingIds.has(e.id))
-          const merged = [...newEvents, ...prev]
-          return merged.slice(0, 500)
+          return [...newEvents, ...prev]
         })
         for (const ev of data.events) {
           if (ev.id > maxIdRef.current) maxIdRef.current = ev.id
+          if (minIdRef.current === 0 || ev.id < minIdRef.current) minIdRef.current = ev.id
         }
       }
+      // On the first load, a full page (50) implies older events exist to page into.
+      if (isInitial) setHasMore((data.events?.length ?? 0) >= 50)
     } catch {
       setPollError(true)
     }
   }, [router, viewMode, selectedEndpointId])
 
+  // Load a page of older events (id < smallest loaded) on demand.
+  const loadOlder = useCallback(async () => {
+    if (loadingOlder || minIdRef.current === 0) return
+    setLoadingOlder(true)
+    try {
+      let url = `/api/events?before=${minIdRef.current}&limit=50`
+      if (viewMode === 'by-endpoint' && selectedEndpointId !== null) {
+        url += `&endpoint_id=${selectedEndpointId}`
+      }
+      const res = await fetch(url)
+      if (!res.ok) {
+        if (res.status === 401) router.push('/login')
+        return
+      }
+      const data = await res.json()
+      const older: WebhookEventType[] = data.events ?? []
+      if (older.length > 0) {
+        setEvents((prev) => {
+          const existingIds = new Set(prev.map((e) => e.id))
+          const fresh = older.filter((e) => !existingIds.has(e.id))
+          return [...prev, ...fresh]
+        })
+        for (const ev of older) {
+          if (minIdRef.current === 0 || ev.id < minIdRef.current) minIdRef.current = ev.id
+        }
+      }
+      setHasMore(older.length >= 50)
+    } catch {
+      // ignore; user can retry
+    } finally {
+      setLoadingOlder(false)
+    }
+  }, [router, viewMode, selectedEndpointId, loadingOlder])
+
   useEffect(() => {
     maxIdRef.current = 0
+    minIdRef.current = 0
     setEvents([])
     setSelectedId(null)
+    setHasMore(false)
     fetchEvents()
   }, [viewMode, selectedEndpointId])
 
   useEffect(() => {
-    pollingRef.current = setInterval(() => {
-      if (!hiddenRef.current) fetchEvents()
-    }, 2000)
-    return () => { if (pollingRef.current) clearInterval(pollingRef.current) }
-  }, [fetchEvents])
+    if (!polling) return
+    fetchEvents() // fetch once immediately when a burst starts
+    const fetchId = setInterval(() => { if (!hiddenRef.current) fetchEvents() }, 2000)
+    const tickId = setInterval(() => {
+      const rem = Math.ceil((pollEndRef.current - Date.now()) / 1000)
+      if (rem <= 0) {
+        setPolling(false)
+        setRemaining(0)
+      } else {
+        setRemaining(rem)
+      }
+    }, 250)
+    return () => { clearInterval(fetchId); clearInterval(tickId) }
+  }, [polling, fetchEvents])
 
   // Webhook URL
   const getWebhookUrl = () => {
@@ -146,6 +249,16 @@ export default function DashboardPage() {
     } catch {}
   }
 
+  // Start a polling burst, or reset the countdown if one is already running.
+  const togglePolling = () => {
+    pollEndRef.current = Date.now() + durationMin * 60_000
+    setRemaining(durationMin * 60)
+    setPollError(false)
+    if (!polling) setPolling(true)
+  }
+
+  const fmtRemaining = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+
   // Logout
   const handleLogout = async () => {
     await fetch('/api/auth/logout', { method: 'POST' })
@@ -153,17 +266,25 @@ export default function DashboardPage() {
     router.refresh()
   }
 
-  // Clear events (respects current filter)
+  // Clear events for the current scope (whole table, or one endpoint) — one
+  // server-side bulk delete, not just the rows loaded in the browser.
   const handleClear = async () => {
-    if (!confirm('Delete all visible webhook events?')) return
-    // Delete events one by one for the current filter
-    const filtered = verifiedOnly ? events.filter(e => e.verification === 'verified') : events
-    for (const ev of filtered) {
-      await fetch(`/api/events/${ev.id}`, { method: 'DELETE' })
+    const scoped = viewMode === 'by-endpoint' && selectedEndpointId !== null
+    const epLabel = scoped ? endpoints.find((e) => e.id === selectedEndpointId)?.label ?? '该端点' : ''
+    const scopeText = scoped ? `「${epLabel}」端点的全部事件` : '全部事件（所有端点）'
+    if (!confirm(`确定删除${scopeText}？此操作不可撤销，且会删除数据库中该范围内的所有历史事件（含未加载/未验证的）。`)) return
+
+    const url = scoped ? `/api/events?endpoint_id=${selectedEndpointId}` : '/api/events'
+    const res = await fetch(url, { method: 'DELETE' })
+    if (!res.ok) {
+      if (res.status === 401) router.push('/login')
+      return
     }
     setEvents([])
     setSelectedId(null)
     maxIdRef.current = 0
+    minIdRef.current = 0
+    setHasMore(false)
   }
 
   // Delete single
@@ -178,6 +299,11 @@ export default function DashboardPage() {
     : events
 
   const selectedEvent = events.find((e) => e.id === selectedId) ?? null
+
+  // Full address this event was received on (for echo in the detail pane)
+  const eventAddress = selectedEvent
+    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/api/webhook/${selectedEvent.endpoint_slug ?? 'default'}`
+    : ''
 
   // Helper to find endpoint label
   const getEndpointLabel = (slug: string | null) => {
@@ -237,16 +363,16 @@ export default function DashboardPage() {
     <div className="min-h-screen bg-background flex flex-col h-screen">
       {/* Top bar */}
       <header className="flex flex-col border-b border-border shrink-0">
-        <div className="flex items-center justify-between px-6 py-3">
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-x-4 gap-y-2 flex-wrap px-6 py-3">
+          <div className="flex items-center gap-4 flex-wrap min-w-0">
+            <div className="flex items-center gap-2 shrink-0">
               <Radio className="w-5 h-5 text-primary" />
               <h1 className="font-semibold text-sm">Webhook Listener</h1>
             </div>
 
             {/* Webhook URL copy */}
-            <div className="flex items-center gap-1.5 bg-card border border-border rounded-md px-3 py-1.5">
-              <code className="text-xs text-muted-foreground max-w-[320px] truncate font-mono">
+            <div className="flex items-center gap-1.5 bg-card border border-border rounded-md px-3 py-1.5 min-w-0">
+              <code className="text-xs text-muted-foreground max-w-[160px] sm:max-w-[240px] lg:max-w-[320px] truncate font-mono">
                 {webhookUrl}
               </code>
               <button onClick={copyWebhookUrl} className="p-0.5 rounded hover:bg-accent transition-colors shrink-0">
@@ -254,26 +380,55 @@ export default function DashboardPage() {
               </button>
             </div>
 
-            {/* Polling indicator */}
-            <div className="flex items-center gap-1.5 text-xs">
-              {pollError ? (
-                <WifiOff className="w-3.5 h-3.5 text-destructive" />
-              ) : (
-                <Wifi className="w-3.5 h-3.5 text-emerald-400 polling-dot" />
-              )}
-              <span className={pollError ? 'text-destructive' : 'text-muted-foreground'}>
-                {pollError ? 'Offline' : 'Live'}
-              </span>
+            {/* Polling control — off by default; click to run a timed burst */}
+            <div className="flex items-center gap-2 text-xs shrink-0">
+              <button
+                onClick={togglePolling}
+                title={polling ? '点击重置倒计时' : '点击开始轮询'}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition-colors',
+                  polling
+                    ? pollError
+                      ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : 'border-border text-muted-foreground hover:text-foreground hover:bg-accent'
+                )}
+              >
+                <RefreshCw className={cn('w-3.5 h-3.5', polling && 'animate-spin')} />
+                {polling
+                  ? pollError
+                    ? `重连中 ${fmtRemaining(remaining)}`
+                    : `轮询中 ${fmtRemaining(remaining)}`
+                  : '轮询'}
+              </button>
+              {/* Duration presets */}
+              <div className="flex items-center bg-secondary rounded-md p-0.5">
+                {[1, 3, 5].map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => setDurationMin(m)}
+                    title={`每次轮询 ${m} 分钟`}
+                    className={cn(
+                      'px-1.5 py-0.5 rounded text-[11px] font-medium transition-colors',
+                      durationMin === m
+                        ? 'bg-card text-foreground shadow'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {m}m
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             {/* View toggle */}
-            <div className="flex items-center bg-secondary rounded-md p-0.5 mr-2">
+            <div className="flex items-center bg-secondary rounded-md p-0.5">
               <button
                 onClick={() => setViewMode('all')}
                 className={cn(
-                  'px-3 py-1 text-xs rounded font-medium transition-colors',
+                  'px-3 py-1 text-xs rounded font-medium transition-colors whitespace-nowrap',
                   viewMode === 'all' ? 'bg-card text-foreground shadow' : 'text-muted-foreground hover:text-foreground'
                 )}
               >
@@ -287,7 +442,7 @@ export default function DashboardPage() {
                   }
                 }}
                 className={cn(
-                  'px-3 py-1 text-xs rounded font-medium transition-colors',
+                  'px-3 py-1 text-xs rounded font-medium transition-colors whitespace-nowrap',
                   viewMode === 'by-endpoint' ? 'bg-card text-foreground shadow' : 'text-muted-foreground hover:text-foreground'
                 )}
               >
@@ -297,22 +452,24 @@ export default function DashboardPage() {
 
             <button
               onClick={() => setVerifiedOnly(!verifiedOnly)}
+              title="Verified only"
               className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+                'flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap',
                 verifiedOnly ? 'bg-emerald-500/15 text-emerald-400' : 'bg-secondary text-muted-foreground hover:text-foreground'
               )}
             >
-              <Filter className="w-3.5 h-3.5" /> Verified only
+              <Filter className="w-3.5 h-3.5 shrink-0" /> <span className="hidden lg:inline">Verified only</span>
             </button>
 
             <button
               onClick={handleClear}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-secondary text-muted-foreground hover:text-destructive transition-colors"
+              title="Clear"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium bg-secondary text-muted-foreground hover:text-destructive transition-colors whitespace-nowrap"
             >
-              <Trash2 className="w-3.5 h-3.5" /> Clear
+              <Trash2 className="w-3.5 h-3.5 shrink-0" /> <span className="hidden lg:inline">Clear</span>
             </button>
 
-            <span className="text-xs text-muted-foreground">{user?.email}</span>
+            <span className="hidden xl:inline text-xs text-muted-foreground max-w-[160px] truncate">{user?.email}</span>
 
             {user?.role === 'admin' && (
               <Button variant="ghost" size="sm" onClick={() => router.push('/admin')}>
@@ -348,9 +505,12 @@ export default function DashboardPage() {
       </header>
 
       {/* Main content */}
-      <div className="flex-1 flex overflow-hidden">
+      <div ref={paneRef} className="flex-1 flex overflow-hidden">
         {/* Left: Event list */}
-        <aside className="w-80 border-r border-border overflow-y-auto shrink-0">
+        <aside
+          style={{ width: sidebarWidth }}
+          className="border-r border-border overflow-y-auto shrink-0"
+        >
           {filteredEvents.length === 0 ? (
             <div className="p-4 text-sm text-muted-foreground text-center mt-8">
               No events yet. Send a POST to the webhook URL above.
@@ -392,7 +552,35 @@ export default function DashboardPage() {
               </div>
             ))
           )}
+          {events.length > 0 && hasMore && (
+            <button
+              onClick={loadOlder}
+              disabled={loadingOlder}
+              className="w-full px-4 py-3 text-xs text-center text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors disabled:opacity-50"
+            >
+              {loadingOlder ? '加载中…' : '加载更早'}
+            </button>
+          )}
         </aside>
+
+        {/* Drag handle: resize the event list. Double-click resets to default. */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整列表宽度"
+          tabIndex={0}
+          onMouseDown={startResize}
+          onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') { e.preventDefault(); setSidebarWidth((w) => Math.max(SIDEBAR_MIN, w - 16)) }
+            else if (e.key === 'ArrowRight') { e.preventDefault(); setSidebarWidth((w) => Math.min(SIDEBAR_MAX, w + 16)) }
+            else if (e.key === 'Home') { e.preventDefault(); setSidebarWidth(SIDEBAR_DEFAULT) }
+          }}
+          title="拖动调整宽度，双击复位（←/→ 微调）"
+          className="w-1 shrink-0 cursor-col-resize bg-border hover:bg-primary/60 active:bg-primary focus-visible:bg-primary focus-visible:outline-none transition-colors relative"
+        >
+          <span className="absolute inset-y-0 -left-1 -right-1" aria-hidden />
+        </div>
 
         {/* Right: Event detail */}
         <main className="flex-1 flex flex-col overflow-hidden">
@@ -424,6 +612,12 @@ export default function DashboardPage() {
                 <span>Received: {new Date(selectedEvent.received_at).toLocaleString()}</span>
                 {selectedEvent.source_ip && <span>IP: {selectedEvent.source_ip}</span>}
                 {selectedEvent.content_type && <span>Content-Type: {selectedEvent.content_type}</span>}
+              </div>
+
+              <div className="px-6 py-2 border-b border-border/50 text-xs text-muted-foreground flex items-center gap-1.5">
+                <span className="shrink-0">Address:</span>
+                <code className="font-mono text-foreground/80 truncate">{eventAddress}</code>
+                <div className="shrink-0"><CopyButton text={eventAddress} /></div>
               </div>
 
               <Tabs

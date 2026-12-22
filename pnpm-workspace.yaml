@@ -4,6 +4,7 @@ packages:
   - applepay-dashboard
   - bopis-dashboard
   - psp-path-dashboard
+  - subscription-dashboard
   - payment-link-demo
   - webhook-listener
 allowBuilds:
