@@ -8,6 +8,24 @@ const marker = 'live-acdc-3ds-test'
 const amount = { currency_code: 'USD', value: '0.01' }
 const testPage = 'https://ppgms-test.github.io/__1__-jsv5-test/ACDC/ACDC-3ds-live.html'
 
+interface LiveAcdcRequest {
+  action?: unknown
+  orderId?: unknown
+}
+
+interface OrderResponse {
+  id?: string
+  name?: string
+  status?: string
+  intent?: string
+  purchase_units?: {
+    custom_id?: string
+    amount?: { currency_code?: string; value?: string }
+    payments?: { captures?: { id?: string; status?: string }[] }
+  }[]
+  payment_source?: { card?: { authentication_result?: unknown } }
+}
+
 export function OPTIONS() {
   return corsOptions()
 }
@@ -22,7 +40,11 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { action, orderId } = await req.json()
+    const input = await req.json() as LiveAcdcRequest | null
+    if (!input || typeof input !== 'object') {
+      return corsJson({ error: 'Invalid request body' }, 400)
+    }
+    const { action, orderId } = input
     if (action === 'config') {
       return corsJson({ clientId })
     }
@@ -38,7 +60,7 @@ export async function POST(req: Request) {
       },
       body: 'grant_type=client_credentials',
     })
-    const auth = await authResponse.json()
+    const auth = await authResponse.json() as { access_token?: string }
     if (!authResponse.ok || !auth.access_token) {
       return corsJson({ error: 'Live PayPal authentication failed' }, 502)
     }
@@ -67,12 +89,12 @@ export async function POST(req: Request) {
           },
         }),
       })
-      const data = await response.json()
+      const data = await response.json() as OrderResponse
       return corsJson(response.ok ? { id: data.id } : { error: data.name || 'Create failed' }, response.status, response.headers.get('paypal-debug-id') ?? undefined)
     }
 
     const orderResponse = await fetch(`${base}/v2/checkout/orders/${orderId}`, { headers })
-    const order = await orderResponse.json()
+    const order = await orderResponse.json() as OrderResponse
     const unit = order.purchase_units?.[0]
     if (!orderResponse.ok || order.intent !== 'CAPTURE' || order.purchase_units?.length !== 1 ||
         unit?.custom_id !== marker || unit?.amount?.currency_code !== amount.currency_code ||
@@ -84,7 +106,7 @@ export async function POST(req: Request) {
       method: 'POST',
       headers: { ...headers, 'PayPal-Request-Id': `live-acdc-${orderId}` },
     })
-    const data = await response.json()
+    const data = await response.json() as OrderResponse
     if (!response.ok) {
       return corsJson({ error: data.name || 'Capture failed' }, response.status, response.headers.get('paypal-debug-id') ?? undefined)
     }
