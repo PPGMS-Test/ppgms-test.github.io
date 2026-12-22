@@ -2,15 +2,18 @@ export const runtime = 'edge'
 
 import { corsJson, corsOptions } from '@/lib/cors'
 import { getLiveBrowserSafeClientToken } from '@/lib/paypal-client'
-import { getLiveAvmkfCredentials } from '@/lib/credentials'
+import { getLiveCredentials } from '@/lib/credentials'
 
 export function OPTIONS() {
   return corsOptions()
 }
 
 export async function GET() {
-  const { clientId, clientSecret } = getLiveAvmkfCredentials()
   try {
+    const { clientId, clientSecret } = getLiveCredentials()
+    if (!clientId || !clientSecret) {
+      return corsJson({ error: 'Live PayPal credentials are not configured' }, 503)
+    }
     const { jsonResponse, httpStatusCode } = await getLiveBrowserSafeClientToken(clientId, clientSecret)
     return corsJson(jsonResponse, httpStatusCode)
   } catch {

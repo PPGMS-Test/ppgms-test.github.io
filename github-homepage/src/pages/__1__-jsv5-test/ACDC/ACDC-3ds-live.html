@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ACDC 3DS Live Test</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #eef1f5; color: #172033; font: 16px/1.5 system-ui, sans-serif; }
+        main { max-width: 640px; margin: 48px auto; padding: 0 20px; }
+        h1 { margin: 4px 0 12px; font-size: 32px; }
+        .live { color: #b42318; font-weight: 700; letter-spacing: .08em; }
+        section { background: white; padding: 24px; margin: 20px 0; border: 1px solid #d7dee7; border-radius: 16px; }
+        .total { display: flex; justify-content: space-between; align-items: center; font-size: 20px; }
+        label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 6px; }
+        input, .field { width: 100%; min-height: 44px; padding: 10px; border: 1px solid #b7c2d1; border-radius: 8px; font: inherit; }
+        .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        button { width: 100%; margin-top: 16px; padding: 12px; border: 0; border-radius: 8px; background: #243b65; color: white; font: inherit; font-weight: 600; cursor: pointer; }
+        button:disabled { opacity: .55; cursor: default; }
+        pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+        #status { overflow-wrap: anywhere; }
+        .error { color: #b42318; }
+    </style>
+</head>
+<body>
+<main>
+    <span class="live">PAYPAL LIVE</span>
+    <h1>ACDC 3DS Card Test</h1>
+    <p>Enter an authorized real card to request 3D Secure authentication. A successful capture charges $0.01 USD.</p>
+    <section class="total"><span>Order total</span><strong>$0.01 USD</strong></section>
+    <section id="access">
+        <label for="passcode">Live test passcode</label>
+        <input id="passcode" type="password" autocomplete="off">
+        <button id="connect">Load card fields</button>
+    </section>
+    <section id="card-form" hidden>
+        <label>Cardholder name</label><div class="field" id="name"></div>
+        <label>Card number</label><div class="field" id="number"></div>
+        <div class="row">
+            <div><label>Expiration</label><div class="field" id="expiry"></div></div>
+            <div><label>Security code</label><div class="field" id="cvv"></div></div>
+        </div>
+        <button id="pay" disabled>Pay $0.01 USD</button>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="result" hidden><strong>Payment result</strong><pre id="details"></pre></section>
+</main>
+<script>
+    const api = 'https://ppgms-test-github-io.pages.dev/api/checkout/live-acdc';
+    const $ = id => document.getElementById(id);
+    let passcode;
+
+    function status(message, error = false) {
+        $('status').textContent = message;
+        $('status').classList.toggle('error', error);
+    }
+
+    async function request(action, fields = {}) {
+        const response = await fetch(api, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${passcode}` },
+            body: JSON.stringify({ action, ...fields }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            const debugId = response.headers.get('X-PayPal-Debug-Id');
+            throw new Error(`${data.error || 'Request failed'} (${response.status})${debugId ? ` — Debug ID: ${debugId}` : ''}`);
+        }
+        return data;
+    }
+
+    function fail(error) {
+        status(error?.message || 'Card payment failed.', true);
+        $('pay').disabled = false;
+    }
+
+    async function connect() {
+        passcode = $('passcode').value;
+        if (!passcode) return status('Enter the Live test passcode.', true);
+        $('connect').disabled = true;
+        status('Loading Live PayPal CardFields…');
+        try {
+            const { clientId } = await request('config');
+            if (!window.paypal) {
+                const script = document.createElement('script');
+                script.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(clientId)}&components=card-fields&currency=USD&intent=capture`;
+                await new Promise((resolve, reject) => {
+                    script.onload = resolve;
+                    script.onerror = () => { script.remove(); reject(new Error('PayPal SDK failed to load.')); };
+                    document.head.appendChild(script);
+                });
+            }
+
+            const card = window.paypal.CardFields({
+                createOrder: async () => {
+                    status('Creating $0.01 Live order with SCA_ALWAYS…');
+                    const order = await request('create');
+                    if (!order.id) throw new Error('Missing order ID.');
+                    return order.id;
+                },
+                onApprove: async data => {
+                    status('Capturing payment…');
+                    try {
+                        const result = await request('capture', { orderId: data.orderID });
+                        $('details').textContent = JSON.stringify({ liabilityShift: data.liabilityShift, ...result }, null, 2);
+                        $('result').hidden = false;
+                        status(result.captureStatus === 'COMPLETED' ? 'Payment completed.' : `Capture status: ${result.captureStatus || result.status}`);
+                    } catch (error) { fail(error); }
+                    finally { $('pay').disabled = false; }
+                },
+                onCancel: () => fail(new Error('3DS authentication cancelled.')),
+                onError: fail,
+            });
+            if (!card.isEligible()) throw new Error('This Live merchant is not eligible for CardFields.');
+            $('card-form').hidden = false;
+            await Promise.all([
+                card.NameField().render('#name'), card.NumberField().render('#number'),
+                card.ExpiryField().render('#expiry'), card.CVVField().render('#cvv'),
+            ]);
+            $('pay').onclick = async () => {
+                $('pay').disabled = true;
+                $('result').hidden = true;
+                status('Submitting card for authentication…');
+                try { await card.submit(); } catch (error) { fail(error); }
+            };
+            $('pay').disabled = false;
+            $('access').hidden = true;
+            $('passcode').value = '';
+            status('');
+        } catch (error) {
+            $('card-form').hidden = true;
+            status(error.message, true);
+            $('connect').disabled = false;
+        }
+    }
+
+    $('connect').addEventListener('click', connect);
+</script>
+</body>
+</html>

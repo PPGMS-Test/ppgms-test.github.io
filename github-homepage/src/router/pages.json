@@ -5,6 +5,11 @@
     "filePath": "__1__-jsv5-test/ACDC/ACDC-3ds.html"
   },
   {
+    "name": "ACDC-3ds-live",
+    "path": "__1__-jsv5-test/ACDC/ACDC-3ds-live.html",
+    "filePath": "__1__-jsv5-test/ACDC/ACDC-3ds-live.html"
+  },
+  {
     "name": "ACDC-Sample",
     "path": "__1__-jsv5-test/ACDC/ACDC-Sample.html",
     "filePath": "__1__-jsv5-test/ACDC/ACDC-Sample.html"
@@ -75,9 +80,9 @@
     "filePath": "__3__-paylater/vault-BNPL-conflict/index.html"
   },
   {
-    "name": "PayLater-Vault冲突 - JSSDK加入vault参数",
-    "path": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - JSSDK加入vault参数.html",
-    "filePath": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - JSSDK加入vault参数.html"
+    "name": "PayLater-Vault冲突 - 按钮渲染加入vaultable参数",
+    "path": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - 按钮渲染加入vaultable参数.html",
+    "filePath": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - 按钮渲染加入vaultable参数.html"
   },
   {
     "name": "PayLater-Vault冲突 - 单独的PayLater按钮",
@@ -100,9 +105,9 @@
     "filePath": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - 展示Paylater - vault with purchase.html"
   },
   {
-    "name": "PayLater-Vault冲突 - 按钮渲染加入vaultable参数",
-    "path": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - 按钮渲染加入vaultable参数.html",
-    "filePath": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - 按钮渲染加入vaultable参数.html"
+    "name": "PayLater-Vault冲突 - JSSDK加入vault参数",
+    "path": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - JSSDK加入vault参数.html",
+    "filePath": "__3__-paylater/vault-BNPL-conflict/各种情况/PayLater-Vault冲突 - JSSDK加入vault参数.html"
   },
   {
     "name": "app-switch-jsv5",

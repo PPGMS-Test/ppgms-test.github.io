@@ -14,6 +14,10 @@ bopis-dashboard/dist
 paypal-backend-api/node_modules
 paypal-backend-api/.next
 paypal-backend-api/.env
+paypal-backend-api/.env.local
+paypal-backend-api/.env.*.local
+paypal-backend-api/.dev.vars
+paypal-backend-api/.dev.vars.*
 paypal-backend-api/tsconfig.tsbuildinfo
 
 # psp-path-dashboard
